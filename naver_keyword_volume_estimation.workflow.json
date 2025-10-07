@@ -1,0 +1,253 @@
+{
+  "name": "NAVER Keyword Volume & Trend Table",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "mode": "id",
+          "value": "={{$env[\"GOOGLE_SHEET_ID\"]}}"
+        },
+        "sheetName": {
+          "mode": "name",
+          "value": "SeedKeywords"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "detectAutomatically"
+            }
+          }
+        }
+      },
+      "id": "2",
+      "name": "Load Seed Keywords",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [
+        420,
+        280
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const DEFAULTS = {\n  inputPath: process.env.NAVER_PYTHON_INPUT_PATH || '/tmp/naver_input.json',\n  outputPath: process.env.NAVER_PYTHON_OUTPUT_PATH || '/tmp/naver_output.json',\n  scriptPath: process.env.NAVER_PYTHON_SCRIPT_PATH || '/data/scripts/naver_keyword_processor.py',\n  pythonBin: process.env.NAVER_PYTHON_BIN || 'python3',\n  monthsToFetch: Number(process.env.NAVER_MONTHS_TO_FETCH ?? 12),\n  maxRelatedKeywords: Number(process.env.NAVER_MAX_RELATED_KEYWORDS ?? 20),\n  trendBatchSize: Number(process.env.NAVER_TREND_BATCH_SIZE ?? 5),\n};\n\nconst candidateKeys = ['seedKeyword', 'Seed Keyword', 'keyword', 'Keyword', '키워드'];\nconst seedKeywords = [];\n\nfor (const item of items) {\n  const row = item.json || {};\n  let keyword = '';\n  for (const key of candidateKeys) {\n    if (typeof row[key] === 'string' && row[key].trim()) {\n      keyword = row[key].trim();\n      break;\n    }\n  }\n  if (!keyword) {\n    for (const value of Object.values(row)) {\n      if (typeof value === 'string' && value.trim()) {\n        keyword = value.trim();\n        break;\n      }\n    }\n  }\n  if (keyword) {\n    if (!seedKeywords.includes(keyword)) {\n      seedKeywords.push(keyword);\n    }\n  }\n}\n\nif (!seedKeywords.length) {\n  throw new Error('SeedKeywords 시트에서 유효한 키워드를 찾지 못했습니다. A열을 확인하세요.');\n}\n\nconst payload = {\n  seedKeywords,\n  monthsToFetch: DEFAULTS.monthsToFetch,\n  maxRelatedKeywords: DEFAULTS.maxRelatedKeywords,\n  trendBatchSize: DEFAULTS.trendBatchSize,\n};\n\nconst pythonCommand = `${DEFAULTS.pythonBin} \"${DEFAULTS.scriptPath}\" \"${DEFAULTS.inputPath}\" \"${DEFAULTS.outputPath}\"`;\n\nreturn [\n  {\n    json: {\n      inputPath: DEFAULTS.inputPath,\n      outputPath: DEFAULTS.outputPath,\n      pythonCommand,\n      scriptPath: DEFAULTS.scriptPath,\n      seedCount: seedKeywords.length,\n    },\n    binary: {\n      data: {\n        data: Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'),\n        mimeType: 'application/json',\n        fileExtension: 'json',\n        fileName: DEFAULTS.inputPath.split('/').pop() || 'naver_input.json',\n      },\n    },\n  },\n];"
+      },
+      "id": "3",
+      "name": "Prepare Python Payload",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        640,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "fileName": "={{$json[\"inputPath\"]}}",
+        "dataPropertyName": "data"
+      },
+      "id": "4",
+      "name": "Write Payload File",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{$json[\"pythonCommand\"]}}"
+      },
+      "id": "5",
+      "name": "Run Python Script",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "filePath": "={{$json[\"outputPath\"]}}",
+        "dataPropertyName": "data"
+      },
+      "id": "6",
+      "name": "Read Python Output",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const results = [];\n\nfor (let index = 0; index < items.length; index++) {\n  const buffer = this.helpers.getBinaryDataBuffer(index, 'data');\n  const parsed = JSON.parse(buffer.toString('utf8'));\n  if (Array.isArray(parsed)) {\n    for (const entry of parsed) {\n      results.push({ json: entry, pairedItem: { item: index } });\n    }\n  } else if (parsed) {\n    results.push({ json: parsed, pairedItem: { item: index } });\n  }\n}\n\nif (!results.length) {\n  throw new Error('Python 출력이 비어 있습니다. 스크립트 실행을 확인하세요.');\n}\n\nreturn results;"
+      },
+      "id": "7",
+      "name": "Expand Results",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "dataMode": "autoMapInputData",
+        "documentId": {
+          "mode": "id",
+          "value": "={{$env[\"GOOGLE_SHEET_ID\"]}}"
+        },
+        "sheetName": {
+          "mode": "name",
+          "value": "KeywordTrends"
+        },
+        "options": {
+          "useAppend": true,
+          "locationDefine": {
+            "values": {
+              "rangeDefinition": "detectAutomatically"
+            }
+          }
+        }
+      },
+      "id": "8",
+      "name": "Write Results",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [
+        1760,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "color": "#ffc600",
+        "notes": "워크플로우 세팅 가이드:\\n1) scripts/naver_keyword_processor.py 파일을 n8n 서버가 접근 가능한 경로(기본: /data/scripts)로 배치하세요.\\n2) 필요 시 NAVER_PYTHON_SCRIPT_PATH, NAVER_PYTHON_INPUT_PATH, NAVER_PYTHON_OUTPUT_PATH, NAVER_PYTHON_BIN 환경 변수를 수정하세요.\\n3) NAVER 검색광고 & DataLab API 자격 증명과 GOOGLE_SHEET_ID 를 환경 변수로 설정하고 Google Sheets OAuth 자격 증명을 연결하세요.\\n4) SeedKeywords / KeywordTrends 시트를 준비한 뒤 워크플로우를 실행하세요.\\n5) n8n 컨테이너 권한이 /tmp 및 스크립트 경로에 대한 읽기/쓰기/실행 권한을 갖고 있는지 확인하세요."
+      },
+      "id": "9",
+      "name": "Setup Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load Seed Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Seed Keywords": {
+      "main": [
+        [
+          {
+            "node": "Prepare Python Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Python Payload": {
+      "main": [
+        [
+          {
+            "node": "Write Payload File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Payload File": {
+      "main": [
+        [
+          {
+            "node": "Run Python Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Python Script": {
+      "main": [
+        [
+          {
+            "node": "Read Python Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Python Output": {
+      "main": [
+        [
+          {
+            "node": "Expand Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Results": {
+      "main": [
+        [
+          {
+            "node": "Write Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
