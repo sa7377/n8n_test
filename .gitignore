@@ -1,1 +1,9 @@
 네이버_구글 api 키 정보.txt
+scripts/__pycache__/itemscout_macro.cpython-313.pyc
+*.pyc
+*.png
+*.json
+*.js
+*.html
+*.emmx
+__pycache__/
